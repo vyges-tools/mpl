@@ -765,6 +765,18 @@ fn a_leaf_with_NO_macros_is_retyped_and_skipped() {
     assert_eq!(p.children[0].cluster_type, ClusterType::StdCell, "and it was retyped");
 }
 
+/// Upstream rule (`fetchMixedLeaves`, OpenROAD #12537): an IO cluster keeps its own kind — it
+/// is not retyped StdCell for holding no macro — and is not collected.
+#[test]
+fn an_io_cluster_keeps_its_kind_and_is_not_collected() {
+    let mut p = Cluster::new(0, "p");
+    let mut io = leafk(1, "io", 0, 0);
+    io.set_as_io_bundle((0, 0), 10, 10);
+    p.children = vec![io];
+    assert_eq!(fetch_mixed_leaves(&mut p), vec![Vec::<i32>::new()]);
+    assert_eq!(p.children[0].cluster_type, ClusterType::Io);
+}
+
 #[test]
 fn groups_are_pushed_even_when_EMPTY() {
     // ⚠️ One group per parent, empty or not -- which is what makes the later merge sweep

@@ -94,22 +94,26 @@ fn the_second_macro_cluster_fails_it_before_later_children_are_seen() {
     assert!(!has_single_centralized_macro_array(&children));
 }
 
-/// ⛔ **AN IO CLUSTER IS A `Mixed` CLUSTER AND FAILS THE GUARD OUTRIGHT.** `setAsIOBundle`,
-/// `setAsIOPadCluster` and `setAsClusterOfUnplacedIOPins` set a flag and a soft macro and leave
-/// `type_` at its `MixedCluster` default, so the reference's `switch` takes its Mixed case and
-/// returns false.
+/// ⛔ **AN IO CLUSTER IS SKIPPED BY THE GUARD, NOT FAILED BY IT** (OpenROAD #12537, in the b6cfa691
+/// pin). IO clusters now carry their own kind, and the reference's loop moves past them before the
+/// Mixed and count checks. Until that pin they kept the Mixed default and returned false here, so
+/// one unplaced IO pin, one IO pad or one IO bundle was enough to make the push run.
 ///
-/// ⚠️ This is why the guard almost never fires in practice: one unplaced IO pin, one IO pad or one
-/// IO bundle is enough. Reading `isIOCluster()` here and skipping the child declined the push on
-/// **27 of 34** designs while every earlier gate stayed green.
+/// ⚠️ A real Mixed child still fails it outright — only the IO kind is passed over.
 #[test]
-fn an_io_cluster_fails_the_guard_because_its_type_is_mixed() {
-    let children = [
+fn an_io_cluster_is_skipped_by_the_guard_but_a_mixed_one_fails_it() {
+    let io_first = [
+        (ClusterType::Io, 0i64),
+        (ClusterType::HardMacro, 1),
+        (ClusterType::StdCell, 0),
+    ];
+    assert!(has_single_centralized_macro_array(&io_first), "the IO cluster is passed over");
+    let mixed_first = [
         (ClusterType::Mixed, 0i64),
         (ClusterType::HardMacro, 1),
         (ClusterType::StdCell, 0),
     ];
-    assert!(!has_single_centralized_macro_array(&children), "the IO cluster is a Mixed child");
+    assert!(!has_single_centralized_macro_array(&mixed_first), "a Mixed child still fails it");
 }
 
 /// ⛔ **A FIXED macro cluster is a `HardMacro` and IS COUNTED.** `setAsFixedMacro` only sets a

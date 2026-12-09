@@ -690,11 +690,14 @@ pub fn fetch_mixed_leaves(parent: &mut Cluster) -> MixedLeafGroups {
     let mut sisters = Vec::new();
 
     for child in &mut parent.children {
-        if child.num_macro() == 0 {
+        // An IO cluster keeps its own kind whatever its (zero) macro count (OpenROAD #12537;
+        // before, it was retyped StdCell here like any child without macros).
+        let has_macros = child.num_macro() != 0;
+        if !child.is_io_cluster() && !has_macros {
             child.cluster_type = ClusterType::StdCell;
         }
         if child.children.is_empty() {
-            if child.cluster_type != ClusterType::StdCell {
+            if has_macros {
                 sisters.push(child.id);
             }
         } else {

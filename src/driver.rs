@@ -1071,9 +1071,8 @@ fn print_boundary_push(
     use crate::placement as p;
 
     let by_id = |id: usize| -> Option<&crate::cluster::Cluster> { sibling_of(root, id as i32) };
-    // ⛔ **Upstream's `ClusterType`, not our `AreaKind`.** An IO cluster's type is `Mixed` — the
-    // three `setAs*` IO setters never touch it — and a FIXED macro cluster's is `HardMacro`, so
-    // both are gathered here while `AreaKind` would treat each as a kind of its own and drop them.
+    // ⛔ **Upstream's cluster kind, not our `AreaKind`.** A FIXED macro cluster is a macro kind and
+    // is gathered here; an IO cluster is skipped (OpenROAD #12537).
     let ids = p::fetch_macro_clusters(
         root.id as usize,
         &|id| by_id(id).map_or(crate::cluster::ClusterType::StdCell, |c| c.cluster_type),

@@ -13,12 +13,21 @@ pub type ClusterId = i32;
 pub type InstId = usize;
 pub type ModuleId = usize;
 
-/// Upstream `enum ClusterType`.
+/// Upstream `enum class ClusterKind`, folded to the four families every reader tests:
+/// `isStdCellCluster`, `isMixedCluster`, `isMacroCluster` (plain, fixed, array and interconnected
+/// array alike) and `isIOCluster` (bundle, pad, unplaced constrained or unconstrained). The
+/// sub-kinds live in the flags below.
+///
+/// 🔑 **`Io` is its own family (OpenROAD #12537).** Before, the IO setters left the type at its
+/// `MixedCluster` default, so an IO cluster answered `isMixedCluster()` — or `StdCell`, when
+/// `fetchMixedLeaves` retyped it for holding no macro. Now the setters write the kind and nothing
+/// retypes it, so an IO cluster is none of std-cell, mixed or macro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClusterType {
     StdCell,
     HardMacro,
     Mixed,
+    Io,
 }
 
 /// What a module or cluster contains. Upstream's `Metrics`, reduced to the two counts the tree
@@ -177,6 +186,8 @@ impl Cluster {
             ClusterType::StdCell => "StdCell",
             ClusterType::Mixed => "Mixed",
             ClusterType::HardMacro => "Macro",
+            // The flags above name every IO kind first.
+            ClusterType::Io => "",
         }
     }
 
@@ -210,12 +221,14 @@ impl Cluster {
     /// ⚠️ **Built from the DIE's own coordinates**, so the position stored here is ABSOLUTE.
     pub fn set_as_io_bundle(&mut self, location: (i32, i32), width: i32, height: i32) {
         self.is_io_bundle = true;
+        self.cluster_type = ClusterType::Io;
         self.soft_macro = Some(io_soft_macro(location, width, height));
     }
 
     /// Upstream `setAsIOPadCluster`.
     pub fn set_as_io_pad_cluster(&mut self, location: (i32, i32), width: i32, height: i32) {
         self.is_io_pad_cluster = true;
+        self.cluster_type = ClusterType::Io;
         self.soft_macro = Some(io_soft_macro(location, width, height));
     }
 
@@ -231,6 +244,7 @@ impl Cluster {
     ) {
         self.is_cluster_of_unplaced_io_pins = true;
         self.is_cluster_of_unconstrained_io_pins = unconstrained;
+        self.cluster_type = ClusterType::Io;
         self.soft_macro = Some(io_soft_macro(location, width, height));
     }
 
@@ -241,6 +255,8 @@ impl Cluster {
     /// rebased onto it. The two coexist, and the write-back replaces this one with that one.
     pub fn set_as_fixed_macro(&mut self, bbox: (i32, i32, i32, i32)) {
         self.is_fixed_macro = true;
+        // `kMacroFixed`, a macro kind, from here on (OpenROAD #12537).
+        self.cluster_type = ClusterType::HardMacro;
         self.soft_macro = Some(crate::anneal::SoftMacro {
             x: bbox.0,
             y: bbox.1,

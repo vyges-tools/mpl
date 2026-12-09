@@ -392,18 +392,15 @@ fn a_blockage_does_not_disqualify_the_single_array_case() {
     assert!(single_array_single_std_cell_cluster(&[(None, false), ARRAY, CELLS]));
 }
 
-/// ⛔ **AN IO CLUSTER DISQUALIFIES IT.** Its `type_` is `MixedCluster`, so `isMixedCluster()` is
-/// true and the reference returns false at that line — ABOVE its own `isIOCluster()` skip, which
-/// is therefore dead for IO clusters and live only for the null-cluster case.
-///
-/// ⚠️ This was recorded the other way round in a comment and in this test, and the test kept the
-/// suite green: on all 34 reference designs the old reading reached `false` by another route, so
-/// nothing scored differently either way. ⛔ **An agreeing oracle is not proof of a correct rule
-/// when both readings happen to agree on every case it holds.**
+/// Upstream rule (`singleArraySingleStdCellCluster`, OpenROAD #12537): an IO cluster is SKIPPED
+/// by the `isIOCluster()` test. Before, its kind was the `MixedCluster` default and it ended the
+/// scan at `isMixedCluster()`, above that skip; a real mixed cluster still does.
 #[test]
-fn an_io_cluster_disqualifies_the_single_array_case() {
-    let with_io = [(Some(ClusterType::Mixed), false), ARRAY, CELLS];
-    assert!(!single_array_single_std_cell_cluster(&with_io), "an IO cluster is a Mixed cluster");
+fn an_io_cluster_is_skipped_by_the_single_array_case() {
+    let with_io = [(Some(ClusterType::Io), false), ARRAY, CELLS];
+    assert!(single_array_single_std_cell_cluster(&with_io), "an IO cluster is its own kind");
+    let with_mixed = [(Some(ClusterType::Mixed), false), ARRAY, CELLS];
+    assert!(!single_array_single_std_cell_cluster(&with_mixed));
 }
 
 /// ⛔ **A FIXED macro cluster disqualifies it too.** Its type is `HardMacro`, so it takes the macro

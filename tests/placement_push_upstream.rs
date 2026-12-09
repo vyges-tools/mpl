@@ -387,3 +387,32 @@ fn the_push_threshold_comes_from_the_first_macro_not_the_last() {
     );
     assert_eq!(d.at(0), (10_000, 0), "nothing moved");
 }
+
+/// Upstream `SingleCentralizedMacroArrayWithIOClusterAndStdCells` (OpenROAD #12537): an IO
+/// cluster never defeats the single-centralized-array bypass — its soft macro area is zero by
+/// construction — with a tiny standard-cell cluster beside it. 10000 from the left edge would
+/// otherwise be pushed to it.
+#[test]
+fn an_io_cluster_with_tiny_std_cells_keeps_the_single_array_bypass() {
+    let mut d = Design::new();
+    d.root_children.push((ClusterType::StdCell, 0));
+    d.root_children.push((ClusterType::Io, 0));
+    d.next_id += 2;
+    d.add_macro("macro_cluster", 10_000, 200_000);
+    let trace = d.run(&[]);
+    assert!(trace.is_empty(), "no trace at all: {trace:?}");
+    assert_eq!(d.at(0), (10_000, 200_000));
+}
+
+/// Upstream `SingleCentralizedMacroArrayWithIOClusterAndNoStdCells` (OpenROAD #12537): the same
+/// with no standard cells at all. Before, the IO cluster was Mixed here and the macro was pushed.
+#[test]
+fn an_io_cluster_without_std_cells_keeps_the_single_array_bypass() {
+    let mut d = Design::new();
+    d.root_children.push((ClusterType::Io, 0));
+    d.next_id += 1;
+    d.add_macro("macro_cluster", 10_000, 200_000);
+    let trace = d.run(&[]);
+    assert!(trace.is_empty(), "no trace at all: {trace:?}");
+    assert_eq!(d.at(0), (10_000, 200_000));
+}

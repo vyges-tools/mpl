@@ -1309,14 +1309,11 @@ pub fn single_array_single_std_cell_cluster(
     let mut std_clusters = 0;
     for &(cluster_type, is_array_of_interconnected_macros) in entries {
         match cluster_type {
-            // ⛔ `isMixedCluster()` — and it is TRUE for an IO cluster, whose `type_` is the
-            // member's `MixedCluster` default. So this is the line an IO cluster leaves by, not
-            // the `isIOCluster()` skip below it.
             Some(ClusterType::Mixed) => return false,
-            // ⛔ `!cluster` — a blockage, and a conventional fixed terminal, are built with a null
-            // cluster. ⚠️ The reference's `|| cluster->isIOCluster()` half of this test is DEAD:
-            // an IO cluster has already returned above.
-            None => continue,
+            // `!cluster || isIOCluster()` — a blockage and a conventional fixed terminal have no
+            // cluster. ⚠️ The IO half is LIVE since OpenROAD #12537: an IO cluster is no longer
+            // Mixed, so it is skipped here instead of ending the scan.
+            None | Some(ClusterType::Io) => continue,
             Some(ClusterType::HardMacro) => {
                 if !is_array_of_interconnected_macros {
                     return false;
@@ -2921,6 +2918,8 @@ pub fn fetch_macro_clusters(
                 out.extend(fetch_macro_clusters(child, type_of, children_of));
             }
             ClusterType::StdCell => {}
+            // `isIOCluster()` first: skipped (OpenROAD #12537; before, Mixed and walked).
+            ClusterType::Io => {}
         }
     }
     out
@@ -2940,13 +2939,11 @@ pub fn fetch_macro_clusters(
 ///
 /// ⚠️ **Any MIXED cluster fails it immediately**, before anything is counted.
 ///
-/// ⛔ **AN IO CLUSTER IS A MIXED CLUSTER, so it fails this outright.** `setAsIOBundle`,
-/// `setAsIOPadCluster` and `setAsClusterOfUnplacedIOPins` set their own flags and a soft macro and
-/// **never touch `type_`**, which defaults to `MixedCluster` — so `isIOCluster()` and
-/// `getClusterType()` are answering different questions and only the second one is asked here.
-/// ⚠️ This is why the guard is far rarer than it reads: any design with a single unplaced IO pin,
-/// one IO pad or one IO bundle has a Mixed child of the root and is always pushed. Treating an IO
-/// cluster as its own kind and skipping it silently declined the push on 27 of 34 designs.
+/// ⛔ **AN IO CLUSTER IS SKIPPED (OpenROAD #12537).** Its soft macro area is zero by construction,
+/// so it carries nothing to push. Before, the IO setters left the type at `MixedCluster` and an IO
+/// child of the root failed this outright, so a design with one IO pad, bundle or unplaced pin
+/// was always pushed — unless `fetchMixedLeaves` had retyped it StdCell, which is the
+/// inconsistency the change removed. The skip comes before the count test.
 ///
 /// ⛔ **A FIXED macro cluster is a HardMacroCluster and IS COUNTED.** `setAsFixedMacro` likewise
 /// only sets a flag; `clusterMacros` types both the movable and the fixed macro clusters
@@ -2965,6 +2962,7 @@ pub fn has_single_centralized_macro_array(children: &[(crate::cluster::ClusterTy
     let mut macro_cluster_count = 0;
     for &(cluster_type, soft_macro_area) in children {
         match cluster_type {
+            ClusterType::Io => continue,
             ClusterType::Mixed => return false,
             ClusterType::HardMacro => macro_cluster_count += 1,
             ClusterType::StdCell => {
@@ -5339,6 +5337,7 @@ pub fn area_kind_of(cluster: &crate::cluster::Cluster) -> AreaKind {
         crate::cluster::ClusterType::StdCell => AreaKind::StdCellCluster,
         crate::cluster::ClusterType::HardMacro => AreaKind::HardMacroCluster,
         crate::cluster::ClusterType::Mixed => AreaKind::MixedCluster,
+        crate::cluster::ClusterType::Io => AreaKind::IoCluster,
     }
 }
 
@@ -5480,13 +5479,13 @@ pub fn build_parent_problem(
     let nets = parent_nets(parent, &assembly, ctx);
 
     // ⛔ **In the reference's vocabulary, not ours.** `singleArraySingleStdCellCluster` reads
-    // `SoftMacro::isMixedCluster()`/`isMacroCluster()`/`isStdCellCluster()`, and every one of those
-    // is a test on `Cluster::getClusterType()` — so an IO cluster answers MIXED and a fixed macro
-    // cluster answers HARD MACRO. `AreaKind` has variants for both and would skip them.
+    // `SoftMacro::isMixedCluster()`/`isMacroCluster()`/`isStdCellCluster()`, tests on the cluster's
+    // kind — a fixed macro cluster answers MACRO, and an IO cluster none of the three (OpenROAD
+    // #12537; before, MIXED).
     //
     // ⚠️ **A fixed terminal is `None` unless it is a cluster of UNPLACED IO PINS**, which is the
-    // one kind `createFixedTerminal` keeps the cluster pointer for — and that cluster is Mixed, so
-    // it ends the scan. A conventional terminal is a bare point with no cluster behind it.
+    // one kind `createFixedTerminal` keeps the cluster pointer for — an IO cluster, skipped. A
+    // conventional terminal is a bare point with no cluster behind it.
     let entries: Vec<(Option<crate::cluster::ClusterType>, bool)> = reshape
         .iter()
         .enumerate()
@@ -5494,7 +5493,7 @@ pub fn build_parent_problem(
             let is_array = r.tilings.len() > 1;
             let cluster_type = match r.kind {
                 Some(AreaKind::Blockage) => None,
-                Some(AreaKind::IoCluster) => Some(crate::cluster::ClusterType::Mixed),
+                Some(AreaKind::IoCluster) => Some(crate::cluster::ClusterType::Io),
                 Some(AreaKind::FixedMacro) | Some(AreaKind::HardMacroCluster) => {
                     Some(crate::cluster::ClusterType::HardMacro)
                 }
@@ -5506,12 +5505,12 @@ pub fn build_parent_problem(
                 // together at the one site that builds them: `createFixedTerminal` gives a
                 // conventional terminal a bare point and a null cluster, and gives a cluster of
                 // UNPLACED IO PINS both its real shape and its cluster. So a sized terminal is
-                // exactly the one whose cluster is non-null — and that cluster is Mixed.
+                // exactly the one whose cluster is non-null — and that cluster is an IO cluster.
                 None => {
                     let first_terminal = reshape.len() - ctx.terminals.len();
                     match ctx.terminals.get(id.wrapping_sub(first_terminal)) {
                         Some((_, m)) if m.width > 0 || m.height > 0 => {
-                            Some(crate::cluster::ClusterType::Mixed)
+                            Some(crate::cluster::ClusterType::Io)
                         }
                         _ => None,
                     }
