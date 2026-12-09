@@ -442,8 +442,7 @@ fn the_nearest_site_rounds_half_away_from_zero() {
 
 /// 🔑 Upstream `computeSiteSearchWindow`: one period each side plus the start, the period being
 /// LCM(site pitch, track step) in sites, the SMALLEST over the lowest pin layer's patterns; one
-/// site when the axis has no pin layer; and `2 * INT_MAX + 1` wrapping to `-1` (no attempts)
-/// when that layer has no pattern in the axis.
+/// site when the axis has no pin layer or that layer has no pattern in the axis.
 #[test]
 fn the_site_window_is_one_lcm_period_each_side() {
     assert_eq!(site_search_window(190, None), 3);
@@ -451,7 +450,9 @@ fn the_site_window_is_one_lcm_period_each_side() {
     assert_eq!(site_search_window(190, Some(&[190])), 3);
     assert_eq!(site_search_window(190, Some(&[140])), 29);
     assert_eq!(site_search_window(190, Some(&[140, 190])), 3, "the smallest period wins");
-    assert_eq!(site_search_window(190, Some(&[])), -1);
+    // Upstream rule (`computeSiteSearchWindow`, OpenROAD #12597): a pin layer with no pattern
+    // in the axis keeps the one-site period; before, `2 * INT_MAX + 1` wrapped to -1 attempts.
+    assert_eq!(site_search_window(190, Some(&[])), 3);
 }
 
 /// ⚠️ Upstream `isLegalPosition`: inside the core with edges allowed to touch, and `Rect::overlaps`
@@ -527,4 +528,15 @@ fn no_legal_site_falls_back_to_the_track_snap() {
     site.multi_height = false;
     site.grid = None;
     assert!(snap_macro_to_sites(&input, &site, (430, 260), &mut msgs).is_err());
+}
+
+/// Upstream rule (`computeLayerDataList`, OpenROAD #12597): a layer whose track grid has no
+/// position in the pass's axis is dropped, so the next layer leads the snap.
+#[test]
+fn a_layer_without_tracks_in_the_axis_is_dropped() {
+    let cands = [candidate(0, 0, 3, true, 100), candidate(1, 1, 5, true, 200)];
+    let layers = snap_layer_data(&cands, SnapAxis::Vertical).unwrap();
+    let positions = |l: usize| if l == 0 { Vec::new() } else { vec![10, 20] };
+    let kept = vyges_mpl::placement::drop_trackless_layers(layers, &positions);
+    assert_eq!(kept.iter().map(|l| l.layer).collect::<Vec<_>>(), vec![1]);
 }

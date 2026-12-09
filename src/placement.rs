@@ -4221,6 +4221,15 @@ pub fn snap_layer_data(
     Ok(out)
 }
 
+/// `computeLayerDataList`'s last filter (OpenROAD #12597): a layer whose track grid has no
+/// position in the pass's axis is left out — its pins cannot align — so the next layer up leads
+/// the snap. Before, such a lowest layer stopped the track snap at the manufacturing grid and
+/// counted its pins as never aligned.
+pub fn drop_trackless_layers(mut layers: Vec<SnapLayerData>, positions: &dyn Fn(usize) -> Vec<i32>) -> Vec<SnapLayerData> {
+    layers.retain(|l| !positions(l.layer).is_empty());
+    layers
+}
+
 // ---------------------------------------------------------------- flipping a placed macro
 
 /// The inverse of [`real_origin`]: from the macro's REAL corner back to its HALOED one.
@@ -6108,7 +6117,7 @@ pub fn snap_axis(input: &SnapInput, origin: (i32, i32), axis: SnapAxis) -> Resul
         })
         .collect();
 
-    let layers = snap_layer_data(&candidates, axis)?;
+    let layers = drop_trackless_layers(snap_layer_data(&candidates, axis)?, input.positions);
     if layers.is_empty() {
         return Ok(align_with_manufacturing_grid(current, input.manufacturing_grid));
     }
@@ -6231,13 +6240,13 @@ fn lcm(a: i32, b: i32) -> i64 {
 /// 🔑 **The period is LCM(site pitch, track step) in sites, the SMALLEST over the lowest pin
 /// layer's patterns** (`steps`; `None` when the axis has no pin layer, which is one site).
 ///
-/// ⚠️ A pin layer with NO patterns in the axis leaves the period at `INT_MAX`, and `2 * INT_MAX +
-/// 1` wraps to `-1` in `int`: the search then runs zero attempts and the axis falls back to the
-/// track snap (MPL-82). Reproduced with wrapping arithmetic rather than "fixed".
+/// A pin layer with NO patterns in the axis keeps the one-site period (OpenROAD #12597; before,
+/// the period stayed at `INT_MAX` and `2 * INT_MAX + 1` wrapped to `-1`, so the search ran zero
+/// attempts and fell back to the track snap).
 pub fn site_search_window(pitch: i32, steps: Option<&[i32]>) -> i32 {
     let sites_per_period = match steps {
         None => 1,
-        Some(steps) => steps.iter().fold(i32::MAX, |m, &s| m.min((lcm(pitch, s) / pitch as i64) as i32)),
+        Some(steps) => steps.iter().map(|&s| (lcm(pitch, s) / pitch as i64) as i32).min().unwrap_or(1),
     };
     2i32.wrapping_mul(sites_per_period).wrapping_add(1)
 }
@@ -6292,7 +6301,7 @@ pub fn snap_axis_to_sites(
             center: center_at(g, origin),
         })
         .collect();
-    let layers = snap_layer_data(&candidates, axis)?;
+    let layers = drop_trackless_layers(snap_layer_data(&candidates, axis)?, input.positions);
     let total_pins: usize = layers.iter().map(|l| l.pins.len()).sum();
 
     let (pitch, grid_origin) = if vertical { (grid.width, grid.origin.0) } else { (grid.height, grid.origin.1) };

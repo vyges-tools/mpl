@@ -462,6 +462,11 @@ pub fn pin_access_base_depth(
     root_area: i64,
     io_span: i64,
 ) -> Result<i64, RootAreaIsZero> {
+    // A zero-length span has no blockage area, so its depth is 0, decided before anything else
+    // (OpenROAD #12597; before, a division by zero).
+    if io_span <= 0 {
+        return Ok(0);
+    }
     if root_area == 0 {
         return Err(RootAreaIsZero);
     }

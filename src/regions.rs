@@ -151,7 +151,11 @@ pub fn region_length(line: &Rect) -> i64 {
 /// How much deeper a blockage grows for a region carrying more than its share of the IOs.
 ///
 /// ⚠️ Computed in `f32` and applied by truncating multiplication, both as upstream does.
+/// No IO in the design at all leaves the depth as it is (OpenROAD #12597; before, 0/0 in `f32`).
 pub fn io_density_factor(ios_here: i64, ios_total: i64) -> f32 {
+    if ios_total == 0 {
+        return 1.0;
+    }
     1.0 + (ios_here as f32 / ios_total as f32)
 }
 

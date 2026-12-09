@@ -369,6 +369,14 @@ fn a_root_of_zero_area_is_refused_rather_than_divided_by() {
     assert_eq!(pin_access_base_depth(1000, 0, 0, 0, 10), Err(vyges_mpl::shaping::RootAreaIsZero));
 }
 
+/// Upstream rule (`computePinAccessBaseDepth`, OpenROAD #12597): a zero-length span has depth 0,
+/// checked before the root area.
+#[test]
+fn a_zero_length_span_has_no_depth() {
+    assert_eq!(pin_access_base_depth(1000, 0, 0, 500, 0), Ok(0));
+    assert_eq!(pin_access_base_depth(1000, 0, 0, 0, 0), Ok(0), "before the root-area refusal");
+}
+
 // ------------------------------------------------------------------ the composer
 
 use vyges_mpl::regions::{BoundaryRegion, IoRegion};

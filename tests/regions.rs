@@ -192,6 +192,13 @@ fn a_region_with_none_of_the_ios_still_gets_its_base_depth() {
     assert_eq!(io_density_factor(5, 10), 1.5);
 }
 
+/// Upstream rule (`ioDensityFactor`, OpenROAD #12597): with no IO in the design the factor is 1,
+/// not a 0/0 in `f32`.
+#[test]
+fn no_io_at_all_leaves_the_depth_alone() {
+    assert_eq!(io_density_factor(0, 0), 1.0);
+}
+
 #[test]
 fn scaling_a_depth_truncates() {
     assert_eq!(scale_depth(10, 1.5), 15);
