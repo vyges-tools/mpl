@@ -111,7 +111,7 @@ jobs:
           done
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --release --all-targets -- -D warnings
 
       # 🔑 The descriptor is the contract this engine publishes, and it is assembled by hand rather
       # than serialised — a stray comma makes it unparseable to the consumer it exists for. The
