@@ -370,17 +370,17 @@ fn the_area_penalty_is_the_ratio_of_the_areas() {
     assert_eq!(area_penalty(150, 250, outline_area, 2000), 0.5);
 }
 
-/// ⚠️ **The area term enters the cost undivided.** Every other term is divided by its
-/// normalisation factor; this one is only gated by it. A factor of 4 must leave the area
-/// contribution unchanged.
+/// ⛔ **The area term is divided by its normalisation factor** (OpenROAD #12139, in the b6cfa691
+/// pin), like every other term. Before that pin it entered the cost undivided and the factor only
+/// gated it, so a factor of 4 left the contribution unchanged.
 #[test]
-fn the_area_term_is_not_divided_by_its_normalisation_factor() {
+fn the_area_term_is_divided_by_its_normalisation_factor() {
     let p = Penalties { area: 0.5, ..Default::default() };
     let w = SoftWeights { area: 1.0, outline: 1000.0, fixed_macros: 100.0, ..Default::default() };
     let one = norm_cost(&p, &w, &Normalization { area: 1.0, ..Default::default() });
     let four = norm_cost(&p, &w, &Normalization { area: 4.0, ..Default::default() });
-    assert_eq!(one, four, "the factor only gates the term");
     assert_eq!(one, 0.5);
+    assert_eq!(four, 0.125, "the factor divides the term");
 }
 
 /// ⚠️ The outline term IS divided, which is what makes it different from the area term.
@@ -394,14 +394,15 @@ fn the_outline_term_is_divided_by_its_normalisation_factor() {
     assert_eq!(two, 250.0);
 }
 
-/// ⛔ **A zero factor drops its term rather than dividing by zero.**
+/// ⚠️ **No per-term gate** (OpenROAD #12139). A term used to be skipped when its factor was not
+/// `> 0`; the list form divides unconditionally, and it is `initialize`'s `<= 1e-4 -> 1.0` floor
+/// that keeps every reachable factor non-zero. A zero factor is therefore not dropped any more.
 #[test]
-fn a_zero_normalisation_factor_drops_its_term() {
-    let p = Penalties { area: 1.0, outline: 1.0, fixed_macros: 1.0, ..Default::default() };
+fn a_zero_normalisation_factor_is_no_longer_gated() {
+    let p = Penalties { outline: 1.0, ..Default::default() };
     let w = SoftWeights::default();
-    let cost = norm_cost(&p, &w, &Normalization { area: 0.0, outline: 0.0, fixed_macros: 0.0, ..Default::default() });
-    assert_eq!(cost, 0.0);
-    assert!(cost.is_finite(), "and it is finite, not an infinity from dividing by zero");
+    let cost = norm_cost(&p, &w, &Normalization { outline: 0.0, ..Default::default() });
+    assert!(cost.is_infinite(), "divided, not dropped: {cost}");
 }
 
 /// ⛔ **Upstream's `float += double` rounds ONCE, on the assignment.** Narrowing the addend to
@@ -1076,11 +1077,12 @@ fn restoring_after_a_double_swap_or_exchange_returns_both() {
     }
 }
 
-/// ⛔ **The fixed-macro penalty is neither saved nor restored.** Upstream's `saveState` lists
-/// seven penalties and omits this one; a restore therefore keeps the rejected state's value until
-/// the next `perturb` recomputes it. Reproduced deliberately.
+/// ⛔ **The fixed-macro penalty is saved and restored with the rest** (OpenROAD #12139, in the
+/// b6cfa691 pin): `savePenalties` and `restorePenalties` walk the whole list. Before that pin it
+/// was left out of both, so a rejected state's value outlived the restore and was what the next
+/// `isValid` and notch evaluation read.
 #[test]
-fn the_fixed_macro_penalty_survives_a_restore() {
+fn the_fixed_macro_penalty_comes_back_on_a_restore() {
     let mut s = search_with(2);
     s.penalties.outline = 1.0;
     s.penalties.fixed_macros = 2.0;
@@ -1092,7 +1094,7 @@ fn the_fixed_macro_penalty_survives_a_restore() {
     s.restore_state(&saved);
 
     assert_eq!(s.penalties.outline, 1.0, "the outline penalty is in the saved set");
-    assert_eq!(s.penalties.fixed_macros, 99.0, "the fixed-macro one is not, so the rejected value stands");
+    assert_eq!(s.penalties.fixed_macros, 2.0, "and so, now, is the fixed-macro one");
 }
 
 /// ⛔ A search with no macros saves nothing and restores nothing.

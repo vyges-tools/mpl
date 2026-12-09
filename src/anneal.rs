@@ -363,15 +363,14 @@ fn area_to_microns(dbu_area: i64, dbu_per_micron: i32) -> f64 {
     dbu_area as f64 / (d * d)
 }
 
-/// Upstream `getAreaPenalty`: the packing's area over the outline's, as a ratio.
+/// Upstream `calAreaPenalty`: the packing's area over the outline's, as a ratio.
 ///
 /// ⚠️ **Both sides are converted to microns first**, and the conversion then cancels. Reproduced
 /// as written rather than simplified to `area / outline_area`: the two divisions round, and the
 /// point of this file is to be the same arithmetic, not equivalent arithmetic.
 ///
-/// ⚠️ **`calNormCost` does NOT divide this by its normalisation factor** — unlike every other
-/// term, the area penalty enters the cost raw. The factor is computed and then used only as a
-/// `> 0` guard.
+/// ℹ️ Divided by its normalisation factor in the cost like every other term since OpenROAD #12139
+/// — see [`norm_cost`].
 pub fn area_penalty(width: i32, height: i32, outline_area: i64, dbu_per_micron: i32) -> f32 {
     // `getArea` widens only the second operand, which is enough: both are `int`.
     let area = width as i64 * height as i64;
@@ -549,48 +548,35 @@ pub struct Penalties {
     pub notch: f32,
 }
 
-/// Upstream `SACoreSoftMacro::calNormCost`.
+/// Upstream `calNormCost`: `weight * value / factor`, summed over the terms in the core's order.
 ///
-/// ⚠️ **Each term is gated on its normalisation factor being `> 0`**, and `initialize` floors any
-/// factor at or below `1e-4` to `1.0` — so in practice every gate is open. The gate is reproduced
-/// because a factor of exactly zero would otherwise divide by zero rather than drop the term.
+/// ⛔ **The AREA term is divided by its factor too** (OpenROAD #12139, in the b6cfa691 pin). The
+/// penalties became one list that the cost walks uniformly, and area joined it — so its factor,
+/// measured as the mean of the area samples in `initialize` like every other one, now divides it.
+/// Before that pin the area term entered undivided and its factor only gated it.
 ///
-/// ⚠️ **The addition order is the source's**: area, outline, wirelength, guidance, fence,
-/// boundary, soft blockage, fixed macros, notch. Floating-point addition is not associative and
-/// the accept/reject test compares these values directly, so reordering is a different search.
+/// ⚠️ **No per-term gate any more.** Each term used to be added only when its factor was `> 0`;
+/// the list form drops that test. `initialize` floors any factor at or below `1e-4` to `1.0`, so
+/// no reachable factor is zero — the floor, not a gate, is what keeps the sum finite.
+///
+/// ⚠️ **The addition order is the list's**: area, outline, wirelength, guidance, fence, boundary,
+/// soft blockage, fixed macros, notch — the same order as before the list existed. Floating-point
+/// addition is not associative and the accept/reject test compares these values directly, so
+/// reordering is a different search.
 ///
 /// ℹ️ Shaping's six dark terms each add an exact `0.0`, which leaves the running sum bit for bit
 /// as it was — so a shaping cost is the same number it was before the other six existed.
 pub fn norm_cost(p: &Penalties, w: &SoftWeights, n: &Normalization) -> f32 {
     let mut cost = 0.0f32;
-    if n.area > 0.0 {
-        // ⚠️ No division here — see `area_penalty`.
-        cost += w.area * p.area;
-    }
-    if n.outline > 0.0 {
-        cost += w.outline * p.outline / n.outline;
-    }
-    if n.wirelength > 0.0 {
-        cost += w.wirelength * p.wirelength / n.wirelength;
-    }
-    if n.guidance > 0.0 {
-        cost += w.guidance * p.guidance / n.guidance;
-    }
-    if n.fence > 0.0 {
-        cost += w.fence * p.fence / n.fence;
-    }
-    if n.boundary > 0.0 {
-        cost += w.boundary * p.boundary / n.boundary;
-    }
-    if n.soft_blockage > 0.0 {
-        cost += w.soft_blockage * p.soft_blockage / n.soft_blockage;
-    }
-    if n.fixed_macros > 0.0 {
-        cost += w.fixed_macros * p.fixed_macros / n.fixed_macros;
-    }
-    if n.notch > 0.0 {
-        cost += w.notch * p.notch / n.notch;
-    }
+    cost += w.area * p.area / n.area;
+    cost += w.outline * p.outline / n.outline;
+    cost += w.wirelength * p.wirelength / n.wirelength;
+    cost += w.guidance * p.guidance / n.guidance;
+    cost += w.fence * p.fence / n.fence;
+    cost += w.boundary * p.boundary / n.boundary;
+    cost += w.soft_blockage * p.soft_blockage / n.soft_blockage;
+    cost += w.fixed_macros * p.fixed_macros / n.fixed_macros;
+    cost += w.notch * p.notch / n.notch;
     cost
 }
 
@@ -991,12 +977,11 @@ pub struct Search {
     pub height: i32,
     /// Every penalty the core keeps as a member.
     ///
-    /// ⚠️ **`area` is NOT one of them upstream** — it is derived from the packing on every read
-    /// by `getAreaPenalty()`. The field here is never written by [`Search::cal_penalty`] and never
-    /// read by [`Search::norm_cost`], which derives it too; it exists only so one struct carries
-    /// the whole cost vector.
-    ///
-    /// ⛔ **`fixed_macros` is deliberately outside the saved set** — see [`Search::restore_state`].
+    /// ℹ️ **`area` is stored upstream, derived here.** Since OpenROAD #12139 `calPenalty` stores
+    /// it with the others; this field is never written by [`Search::cal_penalty`] and
+    /// [`Search::norm_cost`] derives it from the width and height instead. The two agree at every
+    /// read: each write of the width and height upstream is followed by `calPenalty`, by a
+    /// restore that also restores the stored value, or by `initialize`'s replay, which sets both.
     pub penalties: Penalties,
     pub outline_width: i32,
     pub outline_height: i32,
@@ -1034,11 +1019,10 @@ pub struct Search {
 
 /// What `saveState` copies.
 ///
-/// ⛔ **`fixed_macros_penalty` is NOT here, and that is upstream's own omission**: `saveState`
-/// lists seven penalties and leaves that one out, and `restoreState` leaves it out to match. A
-/// restore therefore keeps the *rejected* state's fixed-macro penalty until the next `perturb`
-/// recomputes it. Adding it to the saved set would be more correct and would not reproduce the
-/// reference.
+/// ⛔ **Every penalty, the fixed-macro one included** (OpenROAD #12139, in the b6cfa691 pin). The
+/// save and restore now walk the whole penalty list. Before that pin the fixed-macro penalty was
+/// left out of both, so a rejected move's fixed-macro penalty outlived the restore and was what
+/// the next `isValid` and notch evaluation read.
 #[derive(Debug, Clone)]
 pub struct Saved {
     macros: Vec<SoftMacro>,
@@ -1046,8 +1030,7 @@ pub struct Saved {
     neg: Vec<usize>,
     width: i32,
     height: i32,
-    /// ⚠️ Copied whole, but only the SEVEN upstream lists are put back — see
-    /// [`Search::restore_state`].
+    /// Copied whole and put back whole — see [`Search::restore_state`].
     penalties: Penalties,
 }
 
@@ -1115,7 +1098,7 @@ impl Search {
         );
     }
 
-    /// Upstream `SACoreSoftMacro::calNormCost`.
+    /// Upstream `calNormCost`.
     pub fn norm_cost(&self) -> f32 {
         let p = Penalties { area: self.area_penalty(), ..self.penalties };
         if self.hard_probabilities.is_some() {
@@ -1172,16 +1155,10 @@ impl Search {
         self.macros.clone_from(&saved.macros);
         self.width = saved.width;
         self.height = saved.height;
-        // ⛔ The SEVEN upstream restores, named one by one. `area` is not a member there and
-        // `fixed_macros` is upstream's own omission — putting either back would be a different
-        // program.
-        self.penalties.outline = saved.penalties.outline;
-        self.penalties.wirelength = saved.penalties.wirelength;
-        self.penalties.guidance = saved.penalties.guidance;
-        self.penalties.fence = saved.penalties.fence;
-        self.penalties.boundary = saved.penalties.boundary;
-        self.penalties.soft_blockage = saved.penalties.soft_blockage;
-        self.penalties.notch = saved.penalties.notch;
+        // ⛔ `restorePenalties` puts back EVERY term, the fixed-macro one included (OpenROAD
+        // #12139). ℹ️ `area` comes back too; it is never read from here — `norm_cost` derives it
+        // from the width and height just restored, which is the value the reference stored.
+        self.penalties = saved.penalties;
     }
 
     /// Upstream `SACoreSoftMacro::perturb`: choose an action, take it, repack, rescore.
@@ -1424,12 +1401,8 @@ impl Search {
         for s in &samples {
             self.width = s.width;
             self.height = s.height;
-            // ⚠️ Upstream assigns EIGHT members here; `area` is not one of them, because it is not
-            // a member at all — `norm_cost` derives it from the width and height just restored.
-            // ℹ️ Assigning the whole struct is the same program: `Penalties::area` is never
-            // written by `cal_penalty` and never read by `norm_cost`, so the sample carries the
-            // same untouched zero the live state holds. Spelling out a partial update here reads
-            // as a distinction and is not one.
+            // ℹ️ Upstream replays every stored term, area included; `norm_cost` derives area from
+            // the width and height just set, which is the value that was sampled.
             self.penalties = s.penalties;
             cost_list.push(self.norm_cost());
         }

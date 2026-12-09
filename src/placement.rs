@@ -2730,7 +2730,7 @@ pub fn array_sequence_pair(
 
 // ---------------------------------------------------------------- the hard-macro annealer
 
-/// Upstream `SACoreHardMacro::calNormCost`: the FIVE terms the base core owns.
+/// Upstream `calNormCost` on the hard core: the FIVE terms the base core's list holds.
 ///
 /// 🔑 **Boundary, soft blockage, fixed macros and notch do not exist here.** They are
 /// `SACoreSoftMacro`'s own members, not the base class's — so a hard-macro run has no notion of
@@ -5251,20 +5251,19 @@ pub fn anneal_one_run(
 
 /// Upstream's `Cluster Placement Summary` table, byte for byte.
 ///
-/// ⛔ **The Area row's normalisation factor is a HARDCODED `1.0`**, not the measured one. Upstream
-/// passes the literal at the call site, and it is consistent with `calNormCost`, which does not
-/// divide the area term — but the printed column is a constant, not a measurement. Confirmed
-/// against all 34 reference captures: every Area row reads `1.0000` while every other term spans
-/// `0.03` to `0.99`.
+/// ⛔ **The Area row prints the MEASURED normalisation factor** (OpenROAD #12139, in the b6cfa691
+/// pin). The table now walks the core's penalty list, and area is on it with the factor that
+/// divides it in the cost. Before that pin the row printed a literal `1.0`, consistent with a cost
+/// that did not divide the area term.
 ///
 /// ⛔ **The Cost column is RECOMPUTED as `weight * value / factor`**, not taken from the cost
 /// function. A term whose factor were zero would print an infinity here while `calNormCost` drops
 /// it. ℹ️ Not reachable in the suite — no capture contains an `inf` or a `nan` — so this is read
 /// from the source and cannot be measured.
 ///
-/// ⛔ **The FIXED MACROS term is in the cost and NOT in the table.** Eight rows are printed; nine
-/// terms are summed. A reader adding the Cost column up will not reach the total on any design
-/// with a fixed macro.
+/// ⛔ **NINE rows, in the list's order, `Fixed Macros` between `Soft Blockage` and `Notch`**
+/// (OpenROAD #12139). Before that pin the table was assembled by hand, eight rows, and the
+/// fixed-macro term was summed into the total without being printed.
 ///
 /// ⚠️ **Every row ends in a trailing SPACE**, and the header is preceded by a blank line. Both are
 /// in the format string.
@@ -5303,14 +5302,14 @@ pub fn cluster_placement_summary(
         ));
     };
 
-    // ⛔ The literal `1.0`, not `norms.area`.
-    row("Area", weights.area, area_penalty, 1.0);
+    row("Area", weights.area, area_penalty, norms.area);
     row("Outline", weights.outline, penalties.outline, norms.outline);
     row("Wire Length", weights.wirelength, penalties.wirelength, norms.wirelength);
     row("Guidance", weights.guidance, penalties.guidance, norms.guidance);
     row("Fence", weights.fence, penalties.fence, norms.fence);
     row("Boundary", weights.boundary, penalties.boundary, norms.boundary);
     row("Soft Blockage", weights.soft_blockage, penalties.soft_blockage, norms.soft_blockage);
+    row("Fixed Macros", weights.fixed_macros, penalties.fixed_macros, norms.fixed_macros);
     row("Notch", weights.notch, penalties.notch, norms.notch);
 
     out.push_str("---------------------------------------------------------------\n");
@@ -5841,8 +5840,7 @@ fn find_cluster(root: &crate::cluster::Cluster, id: i32) -> Option<&crate::clust
 /// members; the hard core does not weight them at zero, it has no such members. Printing them as
 /// zeros would be a different table.
 ///
-/// ⚠️ The Area row's divisor is the literal `1.0`, as in the cluster summary — `norm_area_penalty_`
-/// is measured but never used in the report.
+/// ⚠️ The Area row prints its measured factor, as in the cluster summary (OpenROAD #12139).
 #[allow(clippy::too_many_arguments)]
 pub fn macro_placement_summary(
     cluster_id: i32,
@@ -5876,7 +5874,7 @@ pub fn macro_placement_summary(
             weight * value / factor
         ));
     };
-    row("Area", weights.area, area_penalty, 1.0);
+    row("Area", weights.area, area_penalty, norms.area);
     row("Outline", weights.outline, penalties.outline, norms.outline);
     row("Wire Length", weights.wirelength, penalties.wirelength, norms.wirelength);
     row("Guidance", weights.guidance, penalties.guidance, norms.guidance);
