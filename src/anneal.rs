@@ -207,6 +207,11 @@ impl ActionProbabilities {
 
     /// Upstream's dispatch: four running totals, each tested with `<=`.
     ///
+    /// ℹ️ Since OpenROAD #12447 the reference walks a list of actions, adding each probability to
+    /// a running total from `0.0` and falling back to the LAST action. The totals are the same
+    /// left-to-right sums as here, and resize is both the fifth test and the fallback, so the
+    /// choice is the same on every draw.
+    ///
     /// ⚠️ **`<=`, not `<`.** With a draw landing exactly on a boundary the earlier action wins.
     /// The draw is a float in `[0, 1)`, so the boundaries are reachable.
     ///
@@ -996,7 +1001,7 @@ pub struct Search {
     pub weights: SoftWeights,
     pub normalization: Normalization,
     pub probabilities: ActionProbabilities,
-    /// The action the last `perturb` chose. ⚠️ Restoring reads this, so it must survive the call.
+    /// The action the last `perturb` chose. ℹ️ Since OpenROAD #12447 the restore no longer reads it.
     pub action: Option<Action>,
     /// Set for a HARD-macro run, and the presence of it IS the mode switch.
     ///
@@ -1129,11 +1134,11 @@ impl Search {
 
     /// Upstream `restoreState`.
     ///
-    /// ⛔ **Which sequences come back depends on the ACTION that was taken.** A positive-sequence
-    /// swap restores only the positive sequence, a negative-sequence swap only the negative, a
-    /// double swap and an exchange both, and a **resize restores neither** — it never touched
-    /// them. Restoring both unconditionally would be harmless for correctness and would still be
-    /// a different program.
+    /// ⛔ **Both sequences and the macros come back, whatever the action was** (OpenROAD #12447, in
+    /// the b6cfa691 pin): the reference swaps each live container with its saved copy. Before that
+    /// pin it put back only the sequences the action had touched. The two agree on every reachable
+    /// state — `saveState` runs before each `perturb`, so an untouched sequence already equals its
+    /// copy — and the action no longer takes part in the restore.
     ///
     /// ⚠️ **The packing is NOT recomputed.** Upstream says so at the site: the width and height
     /// are copied back instead, and a final `packFloorplan` at the end of the search puts the
@@ -1142,16 +1147,8 @@ impl Search {
         if self.macros.is_empty() {
             return;
         }
-        match self.action {
-            Some(Action::SwapPositive) => self.sp.pos.clone_from(&saved.pos),
-            Some(Action::SwapNegative) => self.sp.neg.clone_from(&saved.neg),
-            Some(Action::SwapBoth) | Some(Action::Exchange) => {
-                self.sp.pos.clone_from(&saved.pos);
-                self.sp.neg.clone_from(&saved.neg);
-            }
-            // ⚠️ Resize, or no action yet: the sequences are left as they are.
-            _ => {}
-        }
+        self.sp.pos.clone_from(&saved.pos);
+        self.sp.neg.clone_from(&saved.neg);
         self.macros.clone_from(&saved.macros);
         self.width = saved.width;
         self.height = saved.height;

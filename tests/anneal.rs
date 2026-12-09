@@ -1021,59 +1021,31 @@ fn search_with(n: usize) -> Search {
     s
 }
 
-/// 🔑 **Which sequences come back depends on the action taken.** A positive-sequence swap must
-/// leave a separately-modified negative sequence alone — restoring both would erase work the
-/// action never did.
+/// ⛔ **A restore puts back BOTH sequences and the macros whatever the action was** (OpenROAD
+/// #12447, in the b6cfa691 pin). Before that pin a positive-sequence swap restored only the
+/// positive sequence, a negative-sequence swap only the negative, and a resize neither.
+///
+/// ℹ️ Both sequences are dirtied here, which no real move does — that is the only state where the
+/// old and new rules differ, and it is why the change is behaviour-neutral on every real search.
 #[test]
-fn restoring_returns_only_the_sequences_the_action_touched() {
-    let mut s = search_with(4);
-    let saved = s.save_state().expect("has macros");
-
-    // Pretend the action was a positive-sequence swap, and dirty BOTH sequences.
-    s.action = Some(Action::SwapPositive);
-    s.sp.pos = vec![3, 2, 1, 0];
-    s.sp.neg = vec![3, 2, 1, 0];
-    s.restore_state(&saved);
-    assert_eq!(s.sp.pos, vec![0, 1, 2, 3], "the positive sequence came back");
-    assert_eq!(s.sp.neg, vec![3, 2, 1, 0], "the negative one did NOT");
-
-    // A negative-sequence swap is the mirror.
-    let mut s = search_with(4);
-    let saved = s.save_state().expect("has macros");
-    s.action = Some(Action::SwapNegative);
-    s.sp.pos = vec![3, 2, 1, 0];
-    s.sp.neg = vec![3, 2, 1, 0];
-    s.restore_state(&saved);
-    assert_eq!(s.sp.pos, vec![3, 2, 1, 0], "the positive one did NOT come back");
-    assert_eq!(s.sp.neg, vec![0, 1, 2, 3]);
-}
-
-/// ⚠️ **A resize restores NEITHER sequence** — it never touched them.
-#[test]
-fn restoring_after_a_resize_leaves_both_sequences_alone() {
-    let mut s = search_with(4);
-    let saved = s.save_state().expect("has macros");
-    s.action = Some(Action::Resize);
-    s.sp.pos = vec![3, 2, 1, 0];
-    s.sp.neg = vec![3, 2, 1, 0];
-    s.restore_state(&saved);
-    assert_eq!(s.sp.pos, vec![3, 2, 1, 0]);
-    assert_eq!(s.sp.neg, vec![3, 2, 1, 0]);
-    assert_eq!(s.macros.len(), 4, "but the macros themselves did come back");
-}
-
-/// A double swap and an exchange both restore the pair.
-#[test]
-fn restoring_after_a_double_swap_or_exchange_returns_both() {
-    for action in [Action::SwapBoth, Action::Exchange] {
+fn restoring_returns_both_sequences_whatever_the_action() {
+    for action in [
+        Action::SwapPositive,
+        Action::SwapNegative,
+        Action::SwapBoth,
+        Action::Exchange,
+        Action::Resize,
+    ] {
         let mut s = search_with(4);
         let saved = s.save_state().expect("has macros");
         s.action = Some(action);
         s.sp.pos = vec![3, 2, 1, 0];
         s.sp.neg = vec![3, 2, 1, 0];
+        s.macros[0].width += 1;
         s.restore_state(&saved);
         assert_eq!(s.sp.pos, vec![0, 1, 2, 3], "{action:?}");
         assert_eq!(s.sp.neg, vec![0, 1, 2, 3], "{action:?}");
+        assert_eq!(s.macros[0].width, search_with(4).macros[0].width, "{action:?}");
     }
 }
 

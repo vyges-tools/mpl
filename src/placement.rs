@@ -2767,6 +2767,10 @@ impl HardActionProbabilities {
     /// hard macro has one shape.
     ///
     /// ⚠️ `<=` at every threshold, matching the reference.
+    ///
+    /// ℹ️ Since OpenROAD #12447 the reference walks a four-entry action list with a running total
+    /// and falls back to the last entry. Exchange is both the fourth test and the fallback, so the
+    /// three thresholds here choose the same action on every draw.
     pub fn action_for(&self, draw: f32) -> crate::anneal::Action {
         let one = self.pos_swap;
         let two = one + self.neg_swap;
